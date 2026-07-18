@@ -16,6 +16,7 @@ import sys
 import time
 
 import detect
+import imgutil
 
 CAPTURE_CMD = os.environ.get("CAPTURE_CMD", "cp test.jpg {out}")
 FRAME_PATH = "/tmp/frame.jpg"
@@ -25,7 +26,10 @@ def capture():
     cmd = CAPTURE_CMD.format(out=FRAME_PATH)
     subprocess.run(cmd, shell=True, check=True, timeout=10)
     with open(FRAME_PATH, "rb") as f:
-        return f.read()
+        frame = f.read()
+    if frame[:2] == b"BM":  # qnx screenshot writes bmp; models want png/jpeg
+        frame = imgutil.bmp_to_png(frame)
+    return frame
 
 
 def main():

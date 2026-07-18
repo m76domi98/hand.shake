@@ -68,7 +68,7 @@ def _api_key():
     return key
 
 
-def _call_model(model, image_b64, key, timeout=15):
+def _call_model(model, image_b64, key, timeout=15, mime="image/jpeg"):
     body = json.dumps({
         "model": model,
         "messages": [{
@@ -76,7 +76,7 @@ def _call_model(model, image_b64, key, timeout=15):
             "content": [
                 {"type": "text", "text": PROMPT},
                 {"type": "image_url",
-                 "image_url": {"url": f"data:image/jpeg;base64,{image_b64}"}},
+                 "image_url": {"url": f"data:{mime};base64,{image_b64}"}},
             ],
         }],
         "temperature": 0.1,
@@ -127,6 +127,7 @@ def detect(image_bytes):
     """
     global _preferred
     key = _api_key()
+    mime = "image/png" if image_bytes[:4] == b"\x89PNG" else "image/jpeg"
     image_b64 = base64.b64encode(image_bytes).decode()
 
     order = list(MODELS)
@@ -137,7 +138,7 @@ def detect(image_bytes):
     last_err = None
     for model in order:
         try:
-            text = _call_model(model, image_b64, key)
+            text = _call_model(model, image_b64, key, mime=mime)
             result = _parse(text)
             result["model"] = model
             _preferred = model
