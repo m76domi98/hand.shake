@@ -11,6 +11,7 @@ Until the camera tool is known, test with a static image:
 """
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -20,6 +21,19 @@ import imgutil
 
 CAPTURE_CMD = os.environ.get("CAPTURE_CMD", "cp test.jpg {out}")
 FRAME_PATH = "/tmp/frame.jpg"
+
+# hard wall-clock cap on one capture+detect cycle. socket timeouts don't
+# cover everything (dns, tls, dribbling reads), so a sigalrm guarantees a
+# stuck cycle gets skipped instead of freezing the glove for minutes
+CYCLE_CAP_S = 20
+
+
+class CycleTimeout(Exception):
+    pass
+
+
+def _alarm(signum, frame):
+    raise CycleTimeout()
 
 
 def capture():
@@ -35,20 +49,26 @@ def capture():
 def main():
     interval = float(sys.argv[1]) if len(sys.argv) > 1 else 2.0
     print("hand.shake pi loop, capture:", CAPTURE_CMD)
+    signal.signal(signal.SIGALRM, _alarm)
     while True:
         t0 = time.time()
         try:
+            signal.alarm(CYCLE_CAP_S)
             frame = capture()
             result = detect.detect(frame)
             print(f"{result['object']} -> {result['grip']} "
                   f"({result['force_n']}N) [{time.time() - t0:.1f}s]")
             # TODO: actuator hook - write result['force_n'] to grip controller
-        except subprocess.CalledProcessError as e:
+        except CycleTimeout:
+            print(f"cycle exceeded {CYCLE_CAP_S}s, skipping")
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:
             print("capture failed:", e)
         except detect.DetectionError as e:
             print("detect failed:", e)
         except OSError as e:
             print("network/io error:", e)
+        finally:
+            signal.alarm(0)
         time.sleep(max(0, interval - (time.time() - t0)))
 
 

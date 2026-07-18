@@ -16,6 +16,7 @@ import urllib.request
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
 
 # providers tried in order: (url, key name in env/.env, model, extra body)
 # groq first: much faster inference than openrouter free models. qwen3.6 is
@@ -25,6 +26,7 @@ PROVIDERS = [
     (GROQ_URL, "GROQ_API_KEY",
      os.environ.get("GROQ_MODEL", "qwen/qwen3.6-27b"),
      {"reasoning_effort": "none"}),
+    (GEMINI_URL, "GEMINI_API_KEY", "gemini-flash-lite-latest", {}),
     (OPENROUTER_URL, "OPENROUTER_API_KEY", "google/gemma-4-31b-it:free", {}),
     (OPENROUTER_URL, "OPENROUTER_API_KEY", "nvidia/nemotron-nano-12b-v2-vl:free", {}),
 ]
