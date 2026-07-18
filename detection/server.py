@@ -7,12 +7,25 @@ Stdlib only; run with: python3 -m detection.server [port]
 """
 
 import json
+import os
 import sys
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from detection.detect import detect, DetectionError
 
 DEFAULT_PORT = 8080
+FRAMES_DIR = os.path.join(os.path.dirname(__file__), "..", "frames")
+
+
+def _save_frame(frame):
+    """Save the incoming jpeg; returns the path stem for the result sidecar."""
+    os.makedirs(FRAMES_DIR, exist_ok=True)
+    stem = os.path.join(FRAMES_DIR, time.strftime("%Y%m%d-%H%M%S")
+                        + f"-{int(time.time() * 1000) % 1000:03d}")
+    with open(stem + ".jpg", "wb") as f:
+        f.write(frame)
+    return stem
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -39,14 +52,18 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(400, {"error": "empty body, expected jpeg bytes"})
             return
         frame = self.rfile.read(length)
+        stem = _save_frame(frame)
         try:
             result = detect(frame)
             print(f"[detect] {result['object']} -> {result['grip']} "
                   f"({result['force_n']}N) via {result['model']}")
             self._reply(200, result)
         except DetectionError as e:
+            result = {"error": str(e)}
             print(f"[detect] failed: {e}")
-            self._reply(502, {"error": str(e)})
+            self._reply(502, result)
+        with open(stem + ".json", "w") as f:
+            json.dump(result, f, indent=2)
 
     def log_message(self, fmt, *args):
         pass  # detection results are logged above; skip per-request noise

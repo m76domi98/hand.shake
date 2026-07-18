@@ -1,4 +1,5 @@
 .env
+frames/
 __pycache__/
 *.pyc
 CLAUDE.md
