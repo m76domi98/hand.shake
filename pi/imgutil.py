@@ -8,7 +8,7 @@ import struct
 import zlib
 
 
-def bmp_to_png(bmp, max_width=800):
+def bmp_to_png(bmp, max_width=512):
     """Convert BMP bytes to PNG bytes, downscaling to at most max_width."""
     if bmp[:2] != b"BM":
         raise ValueError("not a bmp file")
