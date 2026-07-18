@@ -50,6 +50,9 @@ class Handler(BaseHTTPRequestHandler):
         "/": ("index.html", "text/html; charset=utf-8"),
         "/index.html": ("index.html", "text/html; charset=utf-8"),
         "/three.module.min.js": ("three.module.min.js", "text/javascript"),
+        "/GLTFLoader.js": ("GLTFLoader.js", "text/javascript"),
+        "/utils/BufferGeometryUtils.js": ("BufferGeometryUtils.js", "text/javascript"),
+        "/hand.glb": ("hand.glb", "model/gltf-binary"),
     }
 
     def do_GET(self):

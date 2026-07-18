@@ -333,107 +333,81 @@ setInterval(poll, 400);
 poll();
 </script>
 
+<script type="importmap">
+{ "imports": { "three": "/three.module.min.js" } }
+</script>
 <script type="module">
-import * as THREE from "/three.module.min.js";
+import * as THREE from "three";
+import { GLTFLoader } from "/GLTFLoader.js";
 
 const box = document.getElementById("hand3d");
 const scene = new THREE.Scene();
-const cam = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
-cam.position.set(0, 2.6, 7.2);
+const cam = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
+cam.position.set(0, 1.6, 7.4);
 cam.lookAt(0, 0, 0);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
 box.appendChild(renderer.domElement);
 
-const EDGE = new THREE.LineBasicMaterial({ color: 0x55555e });
-const EDGE_HI = new THREE.LineBasicMaterial({ color: 0x9a9aa3 });
-const JOINT = new THREE.MeshBasicMaterial({ color: 0x9a9aa3 });
-
-function wire(geom, mat = EDGE) {
-  return new THREE.LineSegments(new THREE.EdgesGeometry(geom), mat);
-}
-function joint(r = 0.09) {
-  return new THREE.Mesh(new THREE.SphereGeometry(r, 6, 4), JOINT);
-}
+const grid = new THREE.GridHelper(7, 14, 0x26262c, 0x1a1a1e);
+grid.position.y = -2.3;
+scene.add(grid);
 
 const hand = new THREE.Group();
 scene.add(hand);
 
-// palm
-const palm = wire(new THREE.BoxGeometry(2.3, 0.5, 2.5, 2, 1, 2), EDGE_HI);
-palm.position.set(0, 0, 0.4);
-hand.add(palm);
+const curlBones = [];   // {bone, rest, k}
+const tipGlows = [];
+let smooth = 0;
 
-// fingers: chains of tapering segments; joints[] collected for curl animation
-const curlJoints = [];
-const tips = {};
+new GLTFLoader().load("/hand.glb", (gltf) => {
+  const root = gltf.scene;
 
-function finger(x, z, widths, lens, curl, name, splay = 0) {
-  let parent = new THREE.Group();
-  parent.position.set(x, 0.1, z);
-  parent.rotation.y = splay;
-  hand.add(parent);
-  for (let i = 0; i < lens.length; i++) {
-    const g = new THREE.Group();
-    parent.add(g);
-    g.userData.base = curl[i];
-    curlJoints.push(g);
-    const seg = wire(new THREE.BoxGeometry(widths[i], 0.34 - i * 0.04, lens[i]));
-    seg.position.z = -lens[i] / 2;
-    g.add(seg, joint());
-    const next = new THREE.Group();
-    next.position.z = -lens[i];
-    g.add(next);
-    parent = next;
-  }
-  const tip = new THREE.Mesh(
-    new THREE.SphereGeometry(0.14, 8, 6),
-    new THREE.MeshBasicMaterial({ color: 0xf2f2f5, transparent: true, opacity: 0 }));
-  parent.add(tip, joint(0.06));
-  if (name) tips[name] = tip;
-}
+  let mesh = null;
+  root.traverse(o => { if (o.isSkinnedMesh) mesh = o; });
+  if (!mesh) return;
 
-finger(-0.82, -0.85, [0.42, 0.36, 0.30], [0.85, 0.62, 0.45], [0.20, 0.30, 0.25], "index");
-finger(-0.28, -0.95, [0.44, 0.38, 0.32], [0.95, 0.70, 0.50], [0.22, 0.32, 0.27]);
-finger( 0.28, -0.92, [0.42, 0.36, 0.30], [0.88, 0.65, 0.46], [0.22, 0.32, 0.27]);
-finger( 0.80, -0.78, [0.36, 0.30, 0.26], [0.65, 0.48, 0.38], [0.24, 0.34, 0.28]);
-// thumb: out the side, angled across
-const thumbRoot = new THREE.Group();
-thumbRoot.position.set(-1.15, 0, 0.9);
-thumbRoot.rotation.y = 0.9;
-hand.add(thumbRoot);
-(function () {
-  let parent = thumbRoot;
-  const lens = [0.75, 0.55], widths = [0.46, 0.36], curl = [0.15, 0.35];
-  for (let i = 0; i < 2; i++) {
-    const g = new THREE.Group();
-    parent.add(g);
-    g.userData.base = curl[i];
-    curlJoints.push(g);
-    const seg = wire(new THREE.BoxGeometry(widths[i], 0.36, lens[i]));
-    seg.position.z = -lens[i] / 2;
-    g.add(seg, joint());
-    const next = new THREE.Group();
-    next.position.z = -lens[i];
-    g.add(next);
-    parent = next;
-  }
-  const tip = new THREE.Mesh(
-    new THREE.SphereGeometry(0.14, 8, 6),
-    new THREE.MeshBasicMaterial({ color: 0xf2f2f5, transparent: true, opacity: 0 }));
-  parent.add(tip, joint(0.06));
-  tips.thumb = tip;
-})();
+  // holographic treatment: translucent dark skin + wireframe pass that
+  // deforms with the same skeleton
+  mesh.material = new THREE.MeshBasicMaterial({
+    color: 0x0a0a0d, transparent: true, opacity: 0.55, depthWrite: false });
+  const wf = new THREE.SkinnedMesh(mesh.geometry, new THREE.MeshBasicMaterial({
+    color: 0x9a9aa3, wireframe: true, transparent: true, opacity: 0.55 }));
+  wf.bind(mesh.skeleton, mesh.bindMatrix);
+  mesh.parent.add(wf);
+  wf.position.copy(mesh.position);
+  wf.quaternion.copy(mesh.quaternion);
+  wf.scale.copy(mesh.scale);
 
-// wrist stub + ground grid
-const wrist = wire(new THREE.BoxGeometry(1.5, 0.55, 0.9));
-wrist.position.set(0, -0.02, 2.1);
-hand.add(wrist);
-const grid = new THREE.GridHelper(7, 14, 0x26262c, 0x1a1a1e);
-grid.position.y = -2.1;
-scene.add(grid);
+  // collect finger bones for curl; stronger curl toward the fingertip
+  const K = { proximal: 0.45, intermediate: 0.6, distal: 0.45 };
+  root.traverse(o => {
+    if (!o.isBone) return;
+    const m = o.name.match(/phalanx-(proximal|intermediate|distal)$/);
+    if (m) curlBones.push({ bone: o, rest: o.quaternion.clone(), k: K[m[1]] });
+    if (/^(index-finger|thumb)-tip$/.test(o.name)) {
+      const glow = new THREE.Mesh(
+        new THREE.SphereGeometry(0.009, 8, 6),
+        new THREE.MeshBasicMaterial({ color: 0xf2f2f5, transparent: true, opacity: 0 }));
+      o.add(glow);
+      tipGlows.push(glow);
+    }
+  });
 
-hand.rotation.x = 0.45;
+  // normalize size/placement: fingers up, back of hand to camera
+  root.updateMatrixWorld(true);
+  const bb = new THREE.Box3().setFromObject(root);
+  const size = bb.getSize(new THREE.Vector3());
+  const s = 4.6 / Math.max(size.x, size.y, size.z);
+  root.scale.setScalar(s);
+  root.rotation.x = Math.PI / 2;
+  root.updateMatrixWorld(true);
+  const bb2 = new THREE.Box3().setFromObject(root);
+  const c = bb2.getCenter(new THREE.Vector3());
+  root.position.sub(c);
+  hand.add(root);
+  hand.rotation.x = 0.35;
+});
 
 function resize() {
   const w = box.clientWidth, h = box.clientHeight;
@@ -444,14 +418,17 @@ function resize() {
 }
 window.addEventListener("resize", resize);
 
-let smooth = 0;
+const flex = new THREE.Quaternion();
+const X = new THREE.Vector3(1, 0, 0);
 renderer.setAnimationLoop((t) => {
   resize();
   hand.rotation.y = t * 0.0004;
-  // fingers curl toward the applied grip level, glow at the tips
   smooth += ((window._grip || 0) - smooth) * 0.08;
-  for (const j of curlJoints) j.rotation.x = -(j.userData.base + smooth * 0.9);
-  for (const name in tips) tips[name].material.opacity = 0.15 + smooth * 0.85;
+  for (const { bone, rest, k } of curlBones) {
+    flex.setFromAxisAngle(X, -smooth * k);
+    bone.quaternion.copy(rest).multiply(flex);
+  }
+  for (const g of tipGlows) g.material.opacity = 0.1 + smooth * 0.9;
   renderer.render(scene, cam);
 });
 </script>
