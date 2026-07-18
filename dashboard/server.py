@@ -46,12 +46,19 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    STATIC = {
+        "/": ("index.html", "text/html; charset=utf-8"),
+        "/index.html": ("index.html", "text/html; charset=utf-8"),
+        "/three.module.min.js": ("three.module.min.js", "text/javascript"),
+    }
+
     def do_GET(self):
-        if self.path == "/" or self.path == "/index.html":
+        if self.path in self.STATIC:
             import os
-            page = os.path.join(os.path.dirname(__file__), "index.html")
+            name, ctype = self.STATIC[self.path]
+            page = os.path.join(os.path.dirname(__file__), name)
             with open(page, "rb") as f:
-                self._reply(200, f.read(), "text/html; charset=utf-8")
+                self._reply(200, f.read(), ctype)
         elif self.path == "/status":
             with state_lock:
                 self._reply(200, dict(state))

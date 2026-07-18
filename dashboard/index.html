@@ -90,7 +90,8 @@
 
   /* hand panel */
   #hand { grid-area: hand; display: flex; flex-direction: column; align-items: center; }
-  #hand svg { flex: 1; width: 100%; min-height: 0; }
+  #hand3d { flex: 1; width: 100%; min-height: 0; position: relative; }
+  #hand3d canvas { position: absolute; inset: 0; }
   #hand .hero { text-align: center; margin-top: 6px; }
   #hero-force { font-size: 44px; font-weight: 700; letter-spacing: .02em; }
   #hero-force small { font-size: 16px; color: var(--ink-2); font-weight: 400; }
@@ -159,44 +160,7 @@
 
   <section class="panel" id="hand"><span class="cb"></span>
     <h2>Manipulator</h2>
-    <svg id="hand-svg" viewBox="0 0 300 320" fill="none" stroke-linejoin="round">
-      <g stroke="#3d3d46" stroke-width="1">
-        <!-- palm -->
-        <polygon points="100,300 88,225 96,180 150,168 204,182 214,228 200,300"/>
-        <polyline points="96,180 130,215 150,168"/>
-        <polyline points="150,168 172,214 204,182"/>
-        <polyline points="130,215 172,214"/>
-        <polyline points="88,225 130,215"/>
-        <polyline points="172,214 214,228"/>
-        <polyline points="130,215 145,300"/>
-        <polyline points="172,214 158,300"/>
-        <!-- index -->
-        <polygon points="98,178 92,120 100,70 116,72 118,124 118,172"/>
-        <polyline points="92,120 118,124"/>
-        <polyline points="100,70 108,71 118,124"/>
-        <!-- middle -->
-        <polygon points="128,170 126,102 134,48 152,50 152,106 150,168"/>
-        <polyline points="126,102 152,106"/>
-        <!-- ring -->
-        <polygon points="160,170 162,108 170,62 186,66 184,116 180,176"/>
-        <polyline points="162,108 184,116"/>
-        <!-- pinky -->
-        <polygon points="192,180 198,130 206,98 220,104 216,140 210,186"/>
-        <polyline points="198,130 216,140"/>
-        <!-- thumb -->
-        <polygon points="96,182 62,160 38,124 50,112 84,144 104,172"/>
-        <polyline points="62,160 84,144"/>
-      </g>
-      <g fill="#9a9aa3" stroke="none">
-        <circle cx="108" cy="71" r="2.5"/><circle cx="143" cy="49" r="2.5"/>
-        <circle cx="178" cy="64" r="2.5"/><circle cx="213" cy="101" r="2.5"/>
-        <circle cx="44" cy="118" r="2.5"/>
-      </g>
-      <!-- force pulse rings on fingertips, driven by js -->
-      <g id="pulse" stroke="#f2f2f5" fill="none" opacity="0">
-        <circle cx="108" cy="71" r="8"/><circle cx="44" cy="118" r="8"/>
-      </g>
-    </svg>
+    <div id="hand3d"></div>
     <div class="hero">
       <div id="hero-force">–<small> N</small></div>
       <div class="hero-label">target grip force</div>
@@ -300,8 +264,9 @@ async function poll() {
   hist.push({ t: Date.now() / 1000, applied, target: det ? det.force_n : null });
   while (hist.length > MAXPTS) hist.shift();
 
-  // fingertip pulse ~ grip effort
-  $("pulse").setAttribute("opacity", applied ? Math.min(0.9, applied / 14).toFixed(2) : 0);
+  // fingertip glow + curl on the 3d hand ~ grip effort
+  window._grip = applied ? Math.min(1, applied / 14) : 0;
+  window._gripTarget = det ? Math.min(1, det.force_n / 14) : 0;
 
   drawChart();
 }
@@ -366,6 +331,129 @@ $("timeline").addEventListener("mouseleave", () => {
 logLine("telemetry hud initialized");
 setInterval(poll, 400);
 poll();
+</script>
+
+<script type="module">
+import * as THREE from "/three.module.min.js";
+
+const box = document.getElementById("hand3d");
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+cam.position.set(0, 2.6, 7.2);
+cam.lookAt(0, 0, 0);
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+box.appendChild(renderer.domElement);
+
+const EDGE = new THREE.LineBasicMaterial({ color: 0x55555e });
+const EDGE_HI = new THREE.LineBasicMaterial({ color: 0x9a9aa3 });
+const JOINT = new THREE.MeshBasicMaterial({ color: 0x9a9aa3 });
+
+function wire(geom, mat = EDGE) {
+  return new THREE.LineSegments(new THREE.EdgesGeometry(geom), mat);
+}
+function joint(r = 0.09) {
+  return new THREE.Mesh(new THREE.SphereGeometry(r, 6, 4), JOINT);
+}
+
+const hand = new THREE.Group();
+scene.add(hand);
+
+// palm
+const palm = wire(new THREE.BoxGeometry(2.3, 0.5, 2.5, 2, 1, 2), EDGE_HI);
+palm.position.set(0, 0, 0.4);
+hand.add(palm);
+
+// fingers: chains of tapering segments; joints[] collected for curl animation
+const curlJoints = [];
+const tips = {};
+
+function finger(x, z, widths, lens, curl, name, splay = 0) {
+  let parent = new THREE.Group();
+  parent.position.set(x, 0.1, z);
+  parent.rotation.y = splay;
+  hand.add(parent);
+  for (let i = 0; i < lens.length; i++) {
+    const g = new THREE.Group();
+    parent.add(g);
+    g.userData.base = curl[i];
+    curlJoints.push(g);
+    const seg = wire(new THREE.BoxGeometry(widths[i], 0.34 - i * 0.04, lens[i]));
+    seg.position.z = -lens[i] / 2;
+    g.add(seg, joint());
+    const next = new THREE.Group();
+    next.position.z = -lens[i];
+    g.add(next);
+    parent = next;
+  }
+  const tip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.14, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xf2f2f5, transparent: true, opacity: 0 }));
+  parent.add(tip, joint(0.06));
+  if (name) tips[name] = tip;
+}
+
+finger(-0.82, -0.85, [0.42, 0.36, 0.30], [0.85, 0.62, 0.45], [0.20, 0.30, 0.25], "index");
+finger(-0.28, -0.95, [0.44, 0.38, 0.32], [0.95, 0.70, 0.50], [0.22, 0.32, 0.27]);
+finger( 0.28, -0.92, [0.42, 0.36, 0.30], [0.88, 0.65, 0.46], [0.22, 0.32, 0.27]);
+finger( 0.80, -0.78, [0.36, 0.30, 0.26], [0.65, 0.48, 0.38], [0.24, 0.34, 0.28]);
+// thumb: out the side, angled across
+const thumbRoot = new THREE.Group();
+thumbRoot.position.set(-1.15, 0, 0.9);
+thumbRoot.rotation.y = 0.9;
+hand.add(thumbRoot);
+(function () {
+  let parent = thumbRoot;
+  const lens = [0.75, 0.55], widths = [0.46, 0.36], curl = [0.15, 0.35];
+  for (let i = 0; i < 2; i++) {
+    const g = new THREE.Group();
+    parent.add(g);
+    g.userData.base = curl[i];
+    curlJoints.push(g);
+    const seg = wire(new THREE.BoxGeometry(widths[i], 0.36, lens[i]));
+    seg.position.z = -lens[i] / 2;
+    g.add(seg, joint());
+    const next = new THREE.Group();
+    next.position.z = -lens[i];
+    g.add(next);
+    parent = next;
+  }
+  const tip = new THREE.Mesh(
+    new THREE.SphereGeometry(0.14, 8, 6),
+    new THREE.MeshBasicMaterial({ color: 0xf2f2f5, transparent: true, opacity: 0 }));
+  parent.add(tip, joint(0.06));
+  tips.thumb = tip;
+})();
+
+// wrist stub + ground grid
+const wrist = wire(new THREE.BoxGeometry(1.5, 0.55, 0.9));
+wrist.position.set(0, -0.02, 2.1);
+hand.add(wrist);
+const grid = new THREE.GridHelper(7, 14, 0x26262c, 0x1a1a1e);
+grid.position.y = -2.1;
+scene.add(grid);
+
+hand.rotation.x = 0.45;
+
+function resize() {
+  const w = box.clientWidth, h = box.clientHeight;
+  if (!w || !h) return;
+  renderer.setSize(w, h, false);
+  cam.aspect = w / h;
+  cam.updateProjectionMatrix();
+}
+window.addEventListener("resize", resize);
+
+let smooth = 0;
+renderer.setAnimationLoop((t) => {
+  resize();
+  hand.rotation.y = t * 0.0004;
+  // fingers curl toward the applied grip level, glow at the tips
+  smooth += ((window._grip || 0) - smooth) * 0.08;
+  for (const j of curlJoints) j.rotation.x = -(j.userData.base + smooth * 0.9);
+  for (const name in tips) tips[name].material.opacity = 0.15 + smooth * 0.85;
+  renderer.render(scene, cam);
+});
 </script>
 </body>
 </html>
