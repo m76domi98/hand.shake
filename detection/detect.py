@@ -23,10 +23,10 @@ GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/compl
 # a reasoning model so we suppress thinking to keep responses quick.
 # a provider with no key configured is skipped.
 PROVIDERS = [
+    (GEMINI_URL, "GEMINI_API_KEY", "gemini-flash-lite-latest", {}),
     (GROQ_URL, "GROQ_API_KEY",
      os.environ.get("GROQ_MODEL", "qwen/qwen3.6-27b"),
      {"reasoning_effort": "none"}),
-    (GEMINI_URL, "GEMINI_API_KEY", "gemini-flash-lite-latest", {}),
     (OPENROUTER_URL, "OPENROUTER_API_KEY", "google/gemma-4-31b-it:free", {}),
     (OPENROUTER_URL, "OPENROUTER_API_KEY", "nvidia/nemotron-nano-12b-v2-vl:free", {}),
 ]
