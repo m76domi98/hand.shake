@@ -430,13 +430,15 @@ new GLTFLoader().load("/hand.glb", (gltf) => {
 
   const bw = new THREE.Vector3(), cw = new THREE.Vector3(), wq = new THREE.Quaternion();
   const tq = new THREE.Quaternion(), moved = new THREE.Vector3();
-  const flexesIn = (h, b, c) => {          // does +rotation about h flex the tip toward the wrist?
+  const flexesToward = (h, b, c, target) => {   // does +rotation about h move the tip toward target?
     tq.setFromAxisAngle(h, 0.2);
     moved.subVectors(c, b).applyQuaternion(tq).add(b);
-    return moved.distanceTo(wrist) < c.distanceTo(wrist);
+    return moved.distanceTo(target) < c.distanceTo(target);
   };
+  // small +rotation of the tip about hinge h = its instantaneous motion dir
+  const tipMotion = (h, b, c) => new THREE.Vector3().crossVectors(h, new THREE.Vector3().subVectors(c, b)).normalize();
   // pass 1: world hinge per phalanx + a shared sign vote for the four fingers,
-  // so index/middle can't diverge from ring/pinky
+  // so index/middle can't diverge from ring/pinky.
   let fingerVote = 0;
   for (const e of curlBones) {
     e.rest = e.bone.quaternion.clone();
@@ -447,15 +449,25 @@ new GLTFLoader().load("/hand.glb", (gltf) => {
     e._h = new THREE.Vector3().crossVectors(dir, palmN).normalize();
     e._bw = bw.clone(); e._cw = cw.clone();
     e._finger = !/^thumb/.test(e.bone.name);
-    const good = flexesIn(e._h, e._bw, e._cw);
-    if (e._finger) fingerVote += good ? 1 : -1;   // fingers share one handedness
-    else if (!good) e._h.negate();                // thumb keeps its own per-bone sign
+    if (e._finger) fingerVote += flexesToward(e._h, e._bw, e._cw, wrist) ? 1 : -1;
   }
-  // pass 2: apply the shared finger sign, then bake into each bone's local frame
   const fingerSign = fingerVote >= 0 ? 1 : -1;
+  // "into the palm" is whichever way the (now-correct) fingers fold - average
+  // the fingertip motion. the thumb doesn't flex like a finger and no single
+  // anchor point signs it reliably, so we just make it fold the SAME way.
+  const palmIn = new THREE.Vector3();
+  for (const e of curlBones) {
+    if (e._finger && e._h) palmIn.add(tipMotion(e._h, e._bw, e._cw).multiplyScalar(fingerSign));
+  }
+  palmIn.normalize();
+  // pass 2: sign each bone, then bake the hinge into the bone's local frame
   for (const e of curlBones) {
     if (!e._h) continue;
-    if (e._finger && fingerSign < 0) e._h.negate();
+    if (e._finger) {
+      if (fingerSign < 0) e._h.negate();
+    } else if (tipMotion(e._h, e._bw, e._cw).dot(palmIn) < 0) {
+      e._h.negate();                              // thumb folds toward the palm, like the fingers
+    }
     e.bone.getWorldQuaternion(wq);
     e.axis = e._h.clone().applyQuaternion(wq.invert());
   }
