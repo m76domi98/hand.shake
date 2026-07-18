@@ -1,0 +1,371 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hand.shake // grip telemetry</title>
+<style>
+  :root {
+    --bg: #060608;
+    --panel: #0b0b0e;
+    --line: #26262c;
+    --line-bright: #3d3d46;
+    --ink: #f2f2f5;
+    --ink-2: #9a9aa3;
+    --ink-3: #55555e;
+    --accent: #ffffff;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 12px/1.5 "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    letter-spacing: .03em;
+    overflow: hidden;
+  }
+  /* faint blueprint grid over everything */
+  body::before {
+    content: ""; position: fixed; inset: 0; pointer-events: none;
+    background:
+      linear-gradient(var(--line) 1px, transparent 1px) 0 0 / 100% 48px,
+      linear-gradient(90deg, var(--line) 1px, transparent 1px) 0 0 / 48px 100%;
+    opacity: .18;
+  }
+  .wrap {
+    height: 100vh; display: grid; gap: 10px; padding: 10px;
+    grid-template-rows: 44px 1fr 220px;
+    grid-template-columns: 300px 1fr 300px;
+    grid-template-areas:
+      "hdr hdr hdr"
+      "det hand sys"
+      "chart chart log";
+  }
+  header {
+    grid-area: hdr; display: flex; align-items: center; gap: 18px;
+    border: 1px solid var(--line); background: var(--panel); padding: 0 14px;
+  }
+  header .logo { font-size: 14px; font-weight: 700; letter-spacing: .18em; }
+  header .logo span { color: var(--ink-3); }
+  header .sep { flex: 1; }
+  .stat { color: var(--ink-2); font-size: 11px; }
+  .stat b { color: var(--ink); font-weight: 400; }
+  #link-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%;
+    background: var(--ink-3); margin-right: 5px; vertical-align: 1px; }
+  #link-dot.live { background: var(--ink); box-shadow: 0 0 6px rgba(255,255,255,.8); }
+  #sim-badge { border: 1px solid var(--line-bright); color: var(--ink-2);
+    padding: 1px 7px; display: none; }
+
+  .panel {
+    position: relative; border: 1px solid var(--line); background: var(--panel);
+    padding: 14px; overflow: hidden;
+  }
+  /* corner brackets */
+  .panel::before, .panel::after, .panel .cb::before, .panel .cb::after {
+    content: ""; position: absolute; width: 10px; height: 10px; pointer-events: none;
+    border: 1px solid var(--ink-2);
+  }
+  .panel::before { top: -1px; left: -1px; border-right: 0; border-bottom: 0; }
+  .panel::after { top: -1px; right: -1px; border-left: 0; border-bottom: 0; }
+  .panel .cb::before { bottom: -1px; left: -1px; border-right: 0; border-top: 0; }
+  .panel .cb::after { bottom: -1px; right: -1px; border-left: 0; border-top: 0; }
+  .panel h2 {
+    font-size: 10px; font-weight: 400; color: var(--ink-2); letter-spacing: .25em;
+    text-transform: uppercase; margin-bottom: 12px;
+  }
+  .panel h2::before { content: "// "; color: var(--ink-3); }
+
+  /* detection panel */
+  #det { grid-area: det; display: flex; flex-direction: column; }
+  #obj-name { font-size: 26px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: .06em; min-height: 36px; }
+  #obj-reason { color: var(--ink-2); min-height: 20px; margin-bottom: 14px; }
+  .kv { display: grid; grid-template-columns: 1fr auto; gap: 3px 10px;
+    border-top: 1px dashed var(--line-bright); padding-top: 10px; }
+  .kv div:nth-child(odd) { color: var(--ink-3); text-transform: uppercase; font-size: 10px;
+    letter-spacing: .15em; align-self: center; }
+  .kv div:nth-child(even) { text-align: right; }
+  .grip-chip { display: inline-block; border: 1px solid var(--ink); padding: 0 8px;
+    text-transform: uppercase; letter-spacing: .2em; }
+
+  /* hand panel */
+  #hand { grid-area: hand; display: flex; flex-direction: column; align-items: center; }
+  #hand svg { flex: 1; width: 100%; min-height: 0; }
+  #hand .hero { text-align: center; margin-top: 6px; }
+  #hero-force { font-size: 44px; font-weight: 700; letter-spacing: .02em; }
+  #hero-force small { font-size: 16px; color: var(--ink-2); font-weight: 400; }
+  .hero-label { color: var(--ink-3); text-transform: uppercase; letter-spacing: .3em; font-size: 10px; }
+
+  /* system panel */
+  #sys { grid-area: sys; display: flex; flex-direction: column; gap: 14px; }
+  .fingers .row { margin-bottom: 12px; }
+  .frow-top { display: flex; justify-content: space-between; color: var(--ink-2); }
+  .frow-top b { color: var(--ink); font-weight: 400; }
+  .bar { position: relative; height: 10px; border: 1px solid var(--line-bright); margin-top: 4px; }
+  .bar .fill { position: absolute; inset: 1px auto 1px 1px; background: var(--ink); width: 0%; }
+  .bar .target { position: absolute; top: -3px; bottom: -3px; width: 0;
+    border-left: 1px dashed var(--ink-2); }
+  .motors { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .mtile { border: 1px solid var(--line); padding: 8px 10px; }
+  .mtile .mname { color: var(--ink-3); font-size: 10px; text-transform: uppercase;
+    letter-spacing: .15em; }
+  .mtile .mval { font-size: 18px; }
+  .mtile .msub { color: var(--ink-2); font-size: 11px; }
+
+  /* chart panel */
+  #chart { grid-area: chart; display: flex; flex-direction: column; }
+  #chart .legend { position: absolute; top: 12px; right: 14px; display: flex; gap: 16px;
+    color: var(--ink-2); font-size: 11px; }
+  .swatch { display: inline-block; width: 22px; vertical-align: middle; margin-right: 6px;
+    border-top: 2px solid var(--ink); }
+  .swatch.dashed { border-top-style: dashed; border-top-color: var(--ink-2); }
+  #timeline { flex: 1; width: 100%; min-height: 0; cursor: crosshair; }
+  #tooltip { position: fixed; display: none; background: var(--bg); border: 1px solid var(--line-bright);
+    padding: 6px 9px; pointer-events: none; z-index: 10; white-space: nowrap; }
+  #tooltip .tt-t { color: var(--ink-3); }
+
+  /* log panel */
+  #log { grid-area: log; }
+  #log-lines { overflow: hidden; height: calc(100% - 24px); }
+  #log-lines div { color: var(--ink-2); white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; }
+  #log-lines div b { color: var(--ink); font-weight: 400; }
+  #log-lines div:first-child { color: var(--ink); }
+  #log-lines .t { color: var(--ink-3); margin-right: 8px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">HAND<span>.</span>SHAKE <span>// GRIP TELEMETRY</span></div>
+    <div class="sep"></div>
+    <div id="sim-badge">SIM DATA</div>
+    <div class="stat"><span id="link-dot"></span>LINK <b id="link-state">–</b></div>
+    <div class="stat">MODEL <b id="model">–</b></div>
+    <div class="stat">LAT <b id="latency">–</b></div>
+    <div class="stat" id="clock">--:--:--</div>
+  </header>
+
+  <section class="panel" id="det"><span class="cb"></span>
+    <h2>Detection</h2>
+    <div id="obj-name">awaiting</div>
+    <div id="obj-reason">no detection received yet</div>
+    <div class="kv">
+      <div>grip class</div><div><span class="grip-chip" id="grip">–</span></div>
+      <div>target force</div><div id="kv-force">–</div>
+      <div>last seen</div><div id="kv-age">–</div>
+    </div>
+  </section>
+
+  <section class="panel" id="hand"><span class="cb"></span>
+    <h2>Manipulator</h2>
+    <svg id="hand-svg" viewBox="0 0 300 320" fill="none" stroke-linejoin="round">
+      <g stroke="#3d3d46" stroke-width="1">
+        <!-- palm -->
+        <polygon points="100,300 88,225 96,180 150,168 204,182 214,228 200,300"/>
+        <polyline points="96,180 130,215 150,168"/>
+        <polyline points="150,168 172,214 204,182"/>
+        <polyline points="130,215 172,214"/>
+        <polyline points="88,225 130,215"/>
+        <polyline points="172,214 214,228"/>
+        <polyline points="130,215 145,300"/>
+        <polyline points="172,214 158,300"/>
+        <!-- index -->
+        <polygon points="98,178 92,120 100,70 116,72 118,124 118,172"/>
+        <polyline points="92,120 118,124"/>
+        <polyline points="100,70 108,71 118,124"/>
+        <!-- middle -->
+        <polygon points="128,170 126,102 134,48 152,50 152,106 150,168"/>
+        <polyline points="126,102 152,106"/>
+        <!-- ring -->
+        <polygon points="160,170 162,108 170,62 186,66 184,116 180,176"/>
+        <polyline points="162,108 184,116"/>
+        <!-- pinky -->
+        <polygon points="192,180 198,130 206,98 220,104 216,140 210,186"/>
+        <polyline points="198,130 216,140"/>
+        <!-- thumb -->
+        <polygon points="96,182 62,160 38,124 50,112 84,144 104,172"/>
+        <polyline points="62,160 84,144"/>
+      </g>
+      <g fill="#9a9aa3" stroke="none">
+        <circle cx="108" cy="71" r="2.5"/><circle cx="143" cy="49" r="2.5"/>
+        <circle cx="178" cy="64" r="2.5"/><circle cx="213" cy="101" r="2.5"/>
+        <circle cx="44" cy="118" r="2.5"/>
+      </g>
+      <!-- force pulse rings on fingertips, driven by js -->
+      <g id="pulse" stroke="#f2f2f5" fill="none" opacity="0">
+        <circle cx="108" cy="71" r="8"/><circle cx="44" cy="118" r="8"/>
+      </g>
+    </svg>
+    <div class="hero">
+      <div id="hero-force">–<small> N</small></div>
+      <div class="hero-label">target grip force</div>
+    </div>
+  </section>
+
+  <section class="panel" id="sys"><span class="cb"></span>
+    <h2>Force Sensors</h2>
+    <div class="fingers" id="fingers"></div>
+    <h2 style="margin-top:4px">Motors</h2>
+    <div class="motors" id="motors"></div>
+  </section>
+
+  <section class="panel" id="chart"><span class="cb"></span>
+    <h2>Force / Time</h2>
+    <div class="legend">
+      <span><span class="swatch"></span>applied</span>
+      <span><span class="swatch dashed"></span>target</span>
+    </div>
+    <svg id="timeline"></svg>
+  </section>
+
+  <section class="panel" id="log"><span class="cb"></span>
+    <h2>Event Log</h2>
+    <div id="log-lines"></div>
+  </section>
+</div>
+<div id="tooltip"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const MAXPTS = 150;              // ~30s of history at 5Hz
+const hist = [];                 // {t, applied, target}
+let lastDetKey = null;
+
+function fmtClock(d) { return d.toTimeString().slice(0, 8); }
+setInterval(() => { $("clock").textContent = fmtClock(new Date()); }, 500);
+
+function logLine(html) {
+  const el = document.createElement("div");
+  el.innerHTML = `<span class="t">${fmtClock(new Date())}</span>${html}`;
+  const box = $("log-lines");
+  box.prepend(el);
+  while (box.children.length > 40) box.lastChild.remove();
+}
+
+async function poll() {
+  let s;
+  try {
+    s = await (await fetch("/status")).json();
+    $("link-dot").classList.add("live");
+    $("link-state").textContent = "LIVE";
+  } catch (e) {
+    $("link-dot").classList.remove("live");
+    $("link-state").textContent = "LOST";
+    return;
+  }
+  $("sim-badge").style.display = s.sim ? "block" : "none";
+
+  const det = s.detection;
+  if (det) {
+    $("obj-name").textContent = det.object;
+    $("obj-reason").textContent = det.reason || "";
+    $("grip").textContent = det.grip;
+    $("kv-force").textContent = det.force_n.toFixed(1) + " N";
+    $("kv-age").textContent = Math.max(0, (Date.now()/1000 - det.ts)).toFixed(0) + "s ago";
+    $("model").textContent = det.model || "–";
+    $("latency").textContent = (det.latency_s != null ? det.latency_s + "s" : "–");
+    $("hero-force").innerHTML = det.force_n.toFixed(1) + "<small> N</small>";
+    const key = det.object + det.ts;
+    if (key !== lastDetKey) {
+      lastDetKey = key;
+      logLine(`<b>${det.object.toUpperCase()}</b> → ${det.grip} ${det.force_n.toFixed(1)}N (${det.reason||""})`);
+    }
+  }
+
+  // fingers
+  const fbox = $("fingers");
+  const target = det ? det.force_n : 0;
+  fbox.innerHTML = (s.fingers || []).map(f => {
+    const pct = Math.min(100, f.force_n / 14 * 100);
+    const tpct = Math.min(100, target / 14 * 100);
+    return `<div class="row">
+      <div class="frow-top"><span>${f.name}</span><b>${f.force_n.toFixed(1)} N</b></div>
+      <div class="bar"><div class="fill" style="width:${pct}%"></div>
+        <div class="target" style="left:${tpct}%"></div></div>
+    </div>`;
+  }).join("") || `<div style="color:var(--ink-3)">no sensor feed</div>`;
+
+  // motors
+  $("motors").innerHTML = (s.motors || []).map(m => `
+    <div class="mtile"><div class="mname">${m.name}</div>
+      <div class="mval">${m.pwm}<span class="msub">/255</span></div>
+      <div class="msub">${m.current_ma} mA</div></div>`).join("")
+    || `<div style="color:var(--ink-3)">no motor feed</div>`;
+
+  // history sample
+  const applied = (s.fingers && s.fingers.length)
+    ? s.fingers.reduce((a, f) => a + f.force_n, 0) / s.fingers.length : null;
+  hist.push({ t: Date.now() / 1000, applied, target: det ? det.force_n : null });
+  while (hist.length > MAXPTS) hist.shift();
+
+  // fingertip pulse ~ grip effort
+  $("pulse").setAttribute("opacity", applied ? Math.min(0.9, applied / 14).toFixed(2) : 0);
+
+  drawChart();
+}
+
+function drawChart() {
+  const svg = $("timeline");
+  const W = svg.clientWidth, H = svg.clientHeight;
+  if (!W || hist.length < 2) return;
+  const FMAX = 14, PAD = { l: 34, r: 10, t: 8, b: 16 };
+  const iw = W - PAD.l - PAD.r, ih = H - PAD.t - PAD.b;
+  const t1 = hist[hist.length - 1].t, t0 = t1 - 30;
+  const x = t => PAD.l + Math.max(0, (t - t0) / 30) * iw;
+  const y = v => PAD.t + ih - (Math.min(v, FMAX) / FMAX) * ih;
+
+  let g = "";
+  for (const v of [0, 4, 8, 12]) {
+    g += `<line x1="${PAD.l}" y1="${y(v)}" x2="${W - PAD.r}" y2="${y(v)}" stroke="#26262c" stroke-width="1"/>`;
+    g += `<text x="${PAD.l - 6}" y="${y(v) + 3}" fill="#55555e" font-size="10" text-anchor="end">${v}</text>`;
+  }
+  const seg = key => {
+    let d = "", pen = false;
+    for (const p of hist) {
+      if (p[key] == null || p.t < t0) { pen = false; continue; }
+      d += (pen ? "L" : "M") + x(p.t).toFixed(1) + " " + y(p[key]).toFixed(1) + " ";
+      pen = true;
+    }
+    return d;
+  };
+  g += `<path d="${seg("target")}" stroke="#9a9aa3" stroke-width="1.5" stroke-dasharray="5 4" fill="none"/>`;
+  g += `<path d="${seg("applied")}" stroke="#f2f2f5" stroke-width="2" fill="none"/>`;
+  const last = hist[hist.length - 1];
+  if (last.applied != null)
+    g += `<circle cx="${x(last.t)}" cy="${y(last.applied)}" r="3" fill="#f2f2f5"/>
+          <text x="${x(last.t) - 8}" y="${y(last.applied) - 8}" fill="#f2f2f5" font-size="11" text-anchor="end">${last.applied.toFixed(1)}N</text>`;
+  if (window._cross) g += window._cross;
+  svg.innerHTML = g;
+}
+
+// crosshair tooltip
+$("timeline").addEventListener("mousemove", ev => {
+  const svg = $("timeline"), r = svg.getBoundingClientRect();
+  const W = r.width, PAD = { l: 34, r: 10 };
+  const t1 = hist.length ? hist[hist.length - 1].t : 0, t0 = t1 - 30;
+  const frac = (ev.clientX - r.left - PAD.l) / (W - PAD.l - PAD.r);
+  if (frac < 0 || frac > 1 || !hist.length) return;
+  const tq = t0 + frac * 30;
+  let best = hist[0];
+  for (const p of hist) if (Math.abs(p.t - tq) < Math.abs(best.t - tq)) best = p;
+  window._cross = `<line x1="${ev.clientX - r.left}" y1="0" x2="${ev.clientX - r.left}" y2="${r.height - 16}" stroke="#3d3d46" stroke-width="1"/>`;
+  const tt = $("tooltip");
+  tt.style.display = "block";
+  tt.style.left = (ev.clientX + 14) + "px";
+  tt.style.top = (ev.clientY - 10) + "px";
+  tt.innerHTML = `<span class="tt-t">-${(t1 - best.t).toFixed(1)}s</span><br>` +
+    `applied <b>${best.applied != null ? best.applied.toFixed(2) + " N" : "–"}</b><br>` +
+    `target &nbsp;<b>${best.target != null ? best.target.toFixed(1) + " N" : "–"}</b>`;
+});
+$("timeline").addEventListener("mouseleave", () => {
+  $("tooltip").style.display = "none"; window._cross = "";
+});
+
+logLine("telemetry hud initialized");
+setInterval(poll, 400);
+poll();
+</script>
+</body>
+</html>

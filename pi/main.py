@@ -21,6 +21,24 @@ import imgutil
 
 CAPTURE_CMD = os.environ.get("CAPTURE_CMD", "cp test.jpg {out}")
 FRAME_PATH = "/tmp/frame.jpg"
+# optional telemetry dashboard, e.g. DASH_URL=http://172.20.10.13:8090
+DASH_URL = os.environ.get("DASH_URL")
+
+
+def push_dash(result, latency_s):
+    if not DASH_URL:
+        return
+    import json
+    import urllib.request
+    body = dict(result)
+    body["latency_s"] = round(latency_s, 2)
+    req = urllib.request.Request(
+        DASH_URL.rstrip("/") + "/detect", data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"})
+    try:
+        urllib.request.urlopen(req, timeout=2).read()
+    except OSError:
+        pass  # dashboard being down must never stall the grip loop
 
 # hard wall-clock cap on one capture+detect cycle. socket timeouts don't
 # cover everything (dns, tls, dribbling reads), so a sigalrm guarantees a
@@ -58,6 +76,7 @@ def main():
             result = detect.detect(frame)
             print(f"{result['object']} -> {result['grip']} "
                   f"({result['force_n']}N) [{time.time() - t0:.1f}s]")
+            push_dash(result, time.time() - t0)
             # TODO: actuator hook - write result['force_n'] to grip controller
         except CycleTimeout:
             print(f"cycle exceeded {CYCLE_CAP_S}s, skipping")
