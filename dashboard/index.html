@@ -343,7 +343,7 @@ import { GLTFLoader } from "/GLTFLoader.js";
 const box = document.getElementById("hand3d");
 const scene = new THREE.Scene();
 const cam = new THREE.PerspectiveCamera(36, 1, 0.1, 100);
-cam.position.set(0, 1.6, 7.4);
+cam.position.set(0, 1.4, 7.6);
 cam.lookAt(0, 0, 0);
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
@@ -356,9 +356,9 @@ scene.add(grid);
 const hand = new THREE.Group();
 scene.add(hand);
 
-const curlBones = [];   // {bone, rest, k}
-const tipGlows = [];
+const curlBones = [];   // {bone, rest, k, axis}
 let smooth = 0;
+let skin = null, wire = null;   // the two meshes we morph open -> fist
 
 new GLTFLoader().load("/hand.glb", (gltf) => {
   const root = gltf.scene;
@@ -372,7 +372,7 @@ new GLTFLoader().load("/hand.glb", (gltf) => {
   mesh.material = new THREE.MeshBasicMaterial({
     color: 0x0a0a0d, transparent: true, opacity: 0.55, depthWrite: false });
   const wf = new THREE.SkinnedMesh(mesh.geometry, new THREE.MeshBasicMaterial({
-    color: 0x9a9aa3, wireframe: true, transparent: true, opacity: 0.55 }));
+    color: 0x9a9aa3, wireframe: true, transparent: true, opacity: 0.8 }));
   wf.bind(mesh.skeleton, mesh.bindMatrix);
   mesh.parent.add(wf);
   wf.position.copy(mesh.position);
@@ -385,14 +385,116 @@ new GLTFLoader().load("/hand.glb", (gltf) => {
     if (!o.isBone) return;
     const m = o.name.match(/phalanx-(proximal|intermediate|distal)$/);
     if (m) curlBones.push({ bone: o, rest: o.quaternion.clone(), k: K[m[1]] });
-    if (/^(index-finger|thumb)-tip$/.test(o.name)) {
-      const glow = new THREE.Mesh(
-        new THREE.SphereGeometry(0.009, 8, 6),
-        new THREE.MeshBasicMaterial({ color: 0xf2f2f5, transparent: true, opacity: 0 }));
-      o.add(glow);
-      tipGlows.push(glow);
-    }
   });
+
+  // the rig ships FLAT - every joint is a sibling under the armature, so
+  // rotating a phalanx just shears the skin in place. re-parent the joints
+  // into real finger chains (attach() preserves the pose), after which a
+  // rotation at the knuckle carries the rest of the finger like anatomy does.
+  root.updateMatrixWorld(true);
+  const CHAINS = [
+    ["index-finger", ["metacarpal", "phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"]],
+    ["middle-finger", ["metacarpal", "phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"]],
+    ["ring-finger", ["metacarpal", "phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"]],
+    ["pinky-finger", ["metacarpal", "phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"]],
+    ["thumb", ["metacarpal", "phalanx-proximal", "phalanx-distal", "tip"]],
+  ];
+  for (const [finger, parts] of CHAINS) {
+    for (let i = 1; i < parts.length; i++) {
+      const parent = root.getObjectByName(`${finger}-${parts[i - 1]}`);
+      const child = root.getObjectByName(`${finger}-${parts[i]}`);
+      if (parent && child) parent.attach(child);
+    }
+  }
+  root.updateMatrixWorld(true);
+
+  // derive each phalanx's flexion hinge straight from the live skeleton so the
+  // curl is rig-agnostic. flexion rotates a phalanx about its knuckle line -
+  // perpendicular to both the bone's own length and the palm normal.
+  const wpos = (name) => { const o = root.getObjectByName(name);
+    return o ? o.getWorldPosition(new THREE.Vector3()) : null; };
+  const idxBase = wpos("index-finger-metacarpal");
+  const pkyBase = wpos("pinky-finger-metacarpal");
+  const bases = ["index", "middle", "ring", "pinky"].map(f => wpos(f + "-finger-metacarpal"));
+  const tips = ["index", "middle", "ring", "pinky"].map(f => wpos(f + "-finger-tip"));
+  const mean = (a) => a.reduce((s, p) => s.add(p), new THREE.Vector3()).multiplyScalar(1 / a.length);
+  const Bmean = mean(bases), Tmean = mean(tips);
+  const lateral = new THREE.Vector3().subVectors(pkyBase, idxBase).normalize();
+  const up = new THREE.Vector3().subVectors(Tmean, Bmean).normalize();
+  const palmN = new THREE.Vector3().crossVectors(lateral, up).normalize();
+  // wrist anchor: a hand-length below the knuckles, far from every fingertip.
+  // "does this curl bring the tip toward the wrist?" is then an unambiguous
+  // flexion test for ALL fingers - unlike the palm centroid, which sits right
+  // under the index/middle bases and flipped those two the wrong way.
+  const wrist = Bmean.clone().addScaledVector(up, -Bmean.distanceTo(Tmean));
+
+  const bw = new THREE.Vector3(), cw = new THREE.Vector3(), wq = new THREE.Quaternion();
+  const tq = new THREE.Quaternion(), moved = new THREE.Vector3();
+  const flexesIn = (h, b, c) => {          // does +rotation about h flex the tip toward the wrist?
+    tq.setFromAxisAngle(h, 0.2);
+    moved.subVectors(c, b).applyQuaternion(tq).add(b);
+    return moved.distanceTo(wrist) < c.distanceTo(wrist);
+  };
+  // pass 1: world hinge per phalanx + a shared sign vote for the four fingers,
+  // so index/middle can't diverge from ring/pinky
+  let fingerVote = 0;
+  for (const e of curlBones) {
+    e.rest = e.bone.quaternion.clone();
+    const child = e.bone.children.find(c => c.isBone) || e.bone.children[0];
+    if (!child) { e.axis = null; continue; }
+    e.bone.getWorldPosition(bw); child.getWorldPosition(cw);
+    const dir = new THREE.Vector3().subVectors(cw, bw).normalize();
+    e._h = new THREE.Vector3().crossVectors(dir, palmN).normalize();
+    e._bw = bw.clone(); e._cw = cw.clone();
+    e._finger = !/^thumb/.test(e.bone.name);
+    const good = flexesIn(e._h, e._bw, e._cw);
+    if (e._finger) fingerVote += good ? 1 : -1;   // fingers share one handedness
+    else if (!good) e._h.negate();                // thumb keeps its own per-bone sign
+  }
+  // pass 2: apply the shared finger sign, then bake into each bone's local frame
+  const fingerSign = fingerVote >= 0 ? 1 : -1;
+  for (const e of curlBones) {
+    if (!e._h) continue;
+    if (e._finger && fingerSign < 0) e._h.negate();
+    e.bone.getWorldQuaternion(wq);
+    e.axis = e._h.clone().applyQuaternion(wq.invert());
+  }
+
+  // bake a clean fist as a MORPH TARGET. we pose the skeleton into a full curl
+  // once, snapshot the skinned vertex positions, then relax back to the open
+  // pose. at runtime we never rotate a bone again - grip just lerps the open
+  // mesh toward this baked fist via morphTargetInfluences. the interpolation is
+  // pure vertex blending, so it can't shear/crumple the way live skinning did.
+  const CURL = 1.15;              // radians of curl per unit k at a full fist
+  const bq = new THREE.Quaternion();
+  for (const e of curlBones) {
+    if (!e.axis) continue;
+    bq.setFromAxisAngle(e.axis, e.k * CURL);
+    e.bone.quaternion.copy(e.rest).multiply(bq);
+  }
+  root.updateMatrixWorld(true);
+
+  const posAttr = mesh.geometry.attributes.position;
+  const fist = new Float32Array(posAttr.count * 3);
+  const applyBone = mesh.applyBoneTransform ? "applyBoneTransform" : "boneTransform";
+  const rp = new THREE.Vector3(), dp = new THREE.Vector3();
+  for (let i = 0; i < posAttr.count; i++) {
+    rp.fromBufferAttribute(posAttr, i);
+    dp.copy(rp);
+    mesh[applyBone](i, dp);                 // dp -> skinned pos at the fist pose
+    fist[i * 3]     = dp.x - rp.x;          // stored as a relative delta
+    fist[i * 3 + 1] = dp.y - rp.y;
+    fist[i * 3 + 2] = dp.z - rp.z;
+  }
+  // relax the skeleton back to the open hand; the morph does the work from here
+  for (const e of curlBones) e.bone.quaternion.copy(e.rest);
+  root.updateMatrixWorld(true);
+
+  mesh.geometry.morphAttributes.position = [new THREE.BufferAttribute(fist, 3)];
+  mesh.geometry.morphTargetsRelative = true;
+  mesh.updateMorphTargets();
+  wf.updateMorphTargets();
+  skin = mesh; wire = wf;
 
   // normalize size/placement: fingers up, back of hand to camera
   root.updateMatrixWorld(true);
@@ -401,12 +503,18 @@ new GLTFLoader().load("/hand.glb", (gltf) => {
   const s = 4.6 / Math.max(size.x, size.y, size.z);
   root.scale.setScalar(s);
   root.rotation.x = Math.PI / 2;
-  root.updateMatrixWorld(true);
-  const bb2 = new THREE.Box3().setFromObject(root);
-  const c = bb2.getCenter(new THREE.Vector3());
-  root.position.sub(c);
   hand.add(root);
+  root.updateMatrixWorld(true);
+  // center on the skeleton, not the geometry bbox: skinned vertices follow
+  // bone world matrices, so the static bbox sits nowhere near the visible hand
+  const bones = new THREE.Box3();
+  const v = new THREE.Vector3();
+  root.traverse(o => { if (o.isBone) bones.expandByPoint(o.getWorldPosition(v)); });
+  const c = bones.getCenter(new THREE.Vector3());
+  root.position.sub(c);
   hand.rotation.x = 0.35;
+  // nudge the whole group left + up so it sits centered in the panel
+  hand.position.set(-3, 1, 0);
 });
 
 function resize() {
@@ -418,17 +526,12 @@ function resize() {
 }
 window.addEventListener("resize", resize);
 
-const flex = new THREE.Quaternion();
-const X = new THREE.Vector3(1, 0, 0);
 renderer.setAnimationLoop((t) => {
   resize();
   hand.rotation.y = t * 0.0004;
   smooth += ((window._grip || 0) - smooth) * 0.08;
-  for (const { bone, rest, k } of curlBones) {
-    flex.setFromAxisAngle(X, -smooth * k);
-    bone.quaternion.copy(rest).multiply(flex);
-  }
-  for (const g of tipGlows) g.material.opacity = 0.1 + smooth * 0.9;
+  if (skin) skin.morphTargetInfluences[0] = smooth;
+  if (wire) wire.morphTargetInfluences[0] = smooth;
   renderer.render(scene, cam);
 });
 </script>
