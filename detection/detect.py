@@ -52,20 +52,23 @@ class DetectionError(Exception):
 def _api_key():
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
-        # fall back to a .env file in the repo root
-        env_path = os.path.join(os.path.dirname(__file__), "..", ".env")
-        if os.path.exists(env_path):
-            with open(env_path) as f:
-                for line in f:
-                    line = line.strip()
-                    if line.startswith("OPENROUTER_API_KEY="):
-                        key = line.split("=", 1)[1].strip().strip('"').strip("'")
+        # fall back to a .env next to this file or in the repo root
+        here = os.path.dirname(os.path.abspath(__file__))
+        for env_path in (os.path.join(here, ".env"),
+                         os.path.join(here, "..", ".env")):
+            if os.path.exists(env_path):
+                with open(env_path) as f:
+                    for line in f:
+                        line = line.strip()
+                        if line.startswith("OPENROUTER_API_KEY="):
+                            key = line.split("=", 1)[1].strip().strip('"').strip("'")
+                break
     if not key:
         raise DetectionError("OPENROUTER_API_KEY not set (env var or .env file)")
     return key
 
 
-def _call_model(model, image_b64, key, timeout=30):
+def _call_model(model, image_b64, key, timeout=15):
     body = json.dumps({
         "model": model,
         "messages": [{
@@ -77,7 +80,7 @@ def _call_model(model, image_b64, key, timeout=30):
             ],
         }],
         "temperature": 0.1,
-        "max_tokens": 200,
+        "max_tokens": 100,
     }).encode()
 
     req = urllib.request.Request(
@@ -112,23 +115,35 @@ def _parse(text):
     }
 
 
+# whichever model succeeded most recently gets tried first, so a
+# rate-limited model doesn't add a failed attempt to every request
+_preferred = None
+
+
 def detect(image_bytes):
     """Detect the graspable object in a jpeg frame and return a grip decision.
 
     Returns dict: {"object", "grip", "force_n", "reason", "model"}
     """
+    global _preferred
     key = _api_key()
     image_b64 = base64.b64encode(image_bytes).decode()
 
+    order = list(MODELS)
+    if _preferred in order:
+        order.remove(_preferred)
+        order.insert(0, _preferred)
+
     last_err = None
-    for model in MODELS:
+    for model in order:
         try:
             text = _call_model(model, image_b64, key)
             result = _parse(text)
             result["model"] = model
+            _preferred = model
             return result
         except (urllib.error.URLError, urllib.error.HTTPError,
-                DetectionError, KeyError, json.JSONDecodeError) as e:
+                DetectionError, KeyError, json.JSONDecodeError, TimeoutError) as e:
             last_err = e
     raise DetectionError(f"all models failed, last error: {last_err}")
 
