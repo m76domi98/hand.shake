@@ -74,8 +74,17 @@ def wifi_connect(timeout=15):
     """Join WiFi, returning our IP or None. Non-fatal: the glove runs fine
     offline, it just won't feed the dashboard."""
     wlan = network.WLAN(network.STA_IF)
+    # fully reset the interface first -- a leftover state from the previous run
+    # makes esp32 raise "Wifi Internal State Error" on connect()
+    wlan.active(False)
+    time.sleep(0.5)
     wlan.active(True)
+    time.sleep(0.5)
     if not wlan.isconnected():
+        try:
+            wlan.disconnect()
+        except OSError:
+            pass
         wlan.connect(WIFI_SSID, WIFI_PASS)
         t0 = time.ticks_ms()
         while not wlan.isconnected():
