@@ -1,78 +1,81 @@
-"""Forwards the detection loop's target force to the Pico over USB serial.
+"""Serves the detection loop's target force to the Pico over WiFi.
 
-The Pico (pico/grip.py) reads lines of "F <newtons>\n" and scales its tendon
-assist to that force. This is the Pi-side writer.
+The Pi runs the vision loop (pi/main.py); each detection calls send_force(),
+which updates the latest target. A tiny background HTTP server hands that target
+to the Pico W, which polls "GET /grip" and scales its tendon assist to it.
 
-Stdlib only (termios) so it runs on the qnx pi's python3 with no pip deps, same
-constraint as the detection package. Set the device with the GRIP_SERIAL env
-var, e.g. GRIP_SERIAL=/dev/ttyACM0 (linux) or /dev/serial0. If it's unset or
-can't be opened, every call is a harmless no-op so laptop-only detection and a
-missing/dead Pico never stall the grip loop -- the same discipline as main.py's
-push_dash.
+Stdlib only so it runs on the qnx pi's python3 with no pip deps, same constraint
+as the detection package. The server runs in a daemon thread and send_force()
+only touches an in-memory value, so a slow or absent Pico can never stall the
+detection loop. Port via GRIP_HTTP_PORT (default 8091); the Pico points its
+PI_HOST/PI_PORT at this Pi.
 """
 
 import os
-import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-SERIAL_PATH = os.environ.get("GRIP_SERIAL")
-BAUD = int(os.environ.get("GRIP_BAUD", "115200"))
+PORT = int(os.environ.get("GRIP_HTTP_PORT", "8091"))
+DEFAULT_FORCE_N = 2.0
 
-_fd = None
-_open_failed = False
-_warned = False
-
-
-def _baud_const(baud):
-    import termios
-    return getattr(termios, "B%d" % baud, termios.B115200)
+_lock = threading.Lock()
+_latest = DEFAULT_FORCE_N
+_server = None  # None = not started, False = bind failed (stay a no-op)
 
 
-def _open():
-    """Open and raw-configure the serial device once. Returns an fd or None."""
-    global _fd, _open_failed, _warned
-    if _fd is not None or _open_failed:
-        return _fd
-    if not SERIAL_PATH:
-        if not _warned:
-            print("griplink: GRIP_SERIAL unset, not forwarding to pico")
-            _warned = True
-        _open_failed = True
-        return None
+class _Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.rstrip("/")
+        if path in ("/grip", ""):
+            with _lock:
+                body = ("%.1f\n" % _latest).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        elif path == "/health":
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, *args):
+        pass  # keep the grip loop's stdout clean
+
+
+def _ensure_server():
+    """Start the background server on first use. Bind failure degrades to a
+    no-op instead of crashing the detection loop."""
+    global _server
+    if _server is not None:
+        return
     try:
-        import termios
-        fd = os.open(SERIAL_PATH, os.O_WRONLY | os.O_NOCTTY)
-        # raw 8N1: drop canonical/echo processing so bytes pass through as sent
-        attrs = termios.tcgetattr(fd)
-        iflag, oflag, cflag, lflag, ispeed, ospeed, cc = attrs
-        b = _baud_const(BAUD)
-        iflag = 0
-        oflag = 0
-        lflag = 0
-        cflag = (cflag & ~termios.CSIZE) | termios.CS8 | termios.CREAD | termios.CLOCAL
-        cflag &= ~(termios.PARENB | termios.CSTOPB)
-        termios.tcsetattr(fd, termios.TCSANOW, [iflag, oflag, cflag, lflag, b, b, cc])
-        _fd = fd
-        print("griplink: forwarding target force to", SERIAL_PATH)
+        _server = ThreadingHTTPServer(("0.0.0.0", PORT), _Handler)
     except OSError as e:
-        print("griplink: cant open %s (%s), not forwarding" % (SERIAL_PATH, e))
-        _open_failed = True
-    return _fd
+        print("griplink: cant bind port %d (%s), not serving" % (PORT, e))
+        _server = False
+        return
+    threading.Thread(target=_server.serve_forever, daemon=True).start()
+    print("griplink: serving target force on :%d/grip" % PORT)
 
 
 def send_force(force_n):
-    """Write the target force to the Pico. Never raises -- a missing or dead
-    link must not interrupt the detection loop."""
-    fd = _open()
-    if fd is None:
-        return
-    try:
-        os.write(fd, b"F %.1f\n" % force_n)
-    except OSError as e:
-        # the pico dropped off; keep going, next call will just fail again
-        print("griplink: write failed (%s)" % e, file=sys.stderr)
+    """Publish the target force for the Pico to poll. Never raises."""
+    global _latest
+    _ensure_server()
+    with _lock:
+        _latest = force_n
 
 
 if __name__ == "__main__":
-    # smoke test: GRIP_SERIAL=/path python3 -m pi.griplink 6
-    force = float(sys.argv[1]) if len(sys.argv) > 1 else 6.0
-    send_force(force)
+    # smoke test: GRIP_HTTP_PORT=8091 python3 -m pi.griplink 6
+    import sys
+    import time
+
+    send_force(float(sys.argv[1]) if len(sys.argv) > 1 else 6.0)
+    print("serving on", PORT, "- GET /grip; ctrl-c to stop")
+    while True:
+        time.sleep(1)
