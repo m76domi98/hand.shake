@@ -17,6 +17,7 @@ import sys
 import time
 
 import detect
+import griplink
 import imgutil
 
 CAPTURE_CMD = os.environ.get("CAPTURE_CMD", "cp test.jpg {out}")
@@ -77,7 +78,10 @@ def main():
             print(f"{result['object']} -> {result['grip']} "
                   f"({result['force_n']}N) [{time.time() - t0:.1f}s]")
             push_dash(result, time.time() - t0)
-            # TODO: actuator hook - write result['force_n'] to grip controller
+            # forward the target to the glove, but only on a real detection so
+            # the last valid object's target holds when nothing is in view
+            if result["object"] != "none":
+                griplink.send_force(result["force_n"])
         except CycleTimeout:
             print(f"cycle exceeded {CYCLE_CAP_S}s, skipping")
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as e:

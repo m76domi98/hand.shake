@@ -21,6 +21,8 @@ import time
 import urllib.error
 import urllib.request
 
+import griplink
+
 CAPTURE_CMD = os.environ.get("CAPTURE_CMD", "cp test.jpg {out}")
 FRAME_PATH = "/tmp/frame.jpg"
 
@@ -67,8 +69,10 @@ def main():
             else:
                 print(f"{result['object']} -> {result['grip']} "
                       f"({result['force_n']}N) [{time.time() - t0:.1f}s]")
-                # TODO: this is where the grip controller gets its target,
-                # e.g. write result['force_n'] to the actuator process
+                # forward the target to the glove; skip "none" so the last
+                # valid object's target holds when nothing is in view
+                if result["object"] != "none":
+                    griplink.send_force(result["force_n"])
         except subprocess.CalledProcessError as e:
             print("capture failed:", e)
         except (urllib.error.URLError, OSError) as e:
