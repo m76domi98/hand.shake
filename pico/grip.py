@@ -20,11 +20,11 @@ from machine import Pin, ADC, PWM
 import control
 
 # ---- fill these in for your setup --------------------------------------
-WIFI_SSID = "CHANGE_ME"
-WIFI_PASS = "CHANGE_ME"
+WIFI_SSID = "jasmehar"
+WIFI_PASS = "everywhere"
 # the Pi running pi/main.py. use its IP, not a .local name -- MicroPython has
 # no mDNS resolver. must match GRIP_HTTP_PORT on the Pi (default 8091).
-PI_HOST = "192.168.1.50"
+PI_HOST = "172.20.10.14"
 PI_PORT = 8091
 # ------------------------------------------------------------------------
 
