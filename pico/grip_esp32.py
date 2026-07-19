@@ -79,6 +79,12 @@ def wifi_connect(timeout=15):
     wlan.active(False)
     time.sleep(0.5)
     wlan.active(True)
+    # cut TX power (default ~19.5dBm) to shrink the current spike that browns
+    # out an underpowered board. lower range, fine on a demo table.
+    try:
+        wlan.config(txpower=8.5)
+    except (OSError, ValueError):
+        pass
     time.sleep(0.5)
     if not wlan.isconnected():
         try:
