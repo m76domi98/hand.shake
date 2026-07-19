@@ -4,10 +4,10 @@ Same behavior as grip.py (Pico W), ported for ESP32 in case the pico dies:
   - FSRs move to GPIO34/35: they MUST be on ADC1 pins (32-39) because ESP32's
     ADC2 stops working while WiFi is on. Also needs 11dB attenuation or the
     ADC tops out at ~1V and every squeeze reads as max force.
-  - Servos on GPIO25/26.
+  - Servos on GPIO18/19.
   - No named "LED" pin; most devkits wire a blue LED to GPIO2.
 
-Wiring: FSR dividers to 34/35, servo signal wires to 25/26, servos powered
+Wiring: FSR dividers to 34/35, servo signal wires to 18/19, servos powered
 from 5V NOT the 3V3 pin (wifi brownouts), common ground with the ESP32.
 
 Flash MicroPython for ESP32 (esptool), then upload this as main.py together
@@ -41,8 +41,8 @@ fsr2 = ADC(Pin(35))
 fsr2.atten(ADC.ATTN_11DB)
 
 # Servos (avoid strapping pins 0/2/12/15)
-servo1 = PWM(Pin(25), freq=50)
-servo2 = PWM(Pin(26), freq=50)
+servo1 = PWM(Pin(18), freq=50)
+servo2 = PWM(Pin(19), freq=50)
 
 try:
     led = Pin(2, Pin.OUT)   # onboard LED on most esp32 devkits
