@@ -132,8 +132,8 @@ def post_telemetry(fingers, motors):
             s.close()
 
 
-def telemetry(pos, speed, name_f, name_m):
-    force_n = round(pos / control.MAX_WIND * control.MAX_FORCE_N, 2)
+def telemetry(pos, speed, name_f, name_m, max_wind=control.MAX_WIND):
+    force_n = round(pos / max_wind * control.MAX_FORCE_N, 2)
     pwm = int(abs(speed) / control.MAX_SPEED * 255)
     current_ma = int(120 + abs(speed) * 2)  # estimate: no current sensor
     return ({"name": name_f, "force_n": force_n},
@@ -167,14 +167,16 @@ while True:
     raw2 = fsr2.read_u16()
 
     speed1, pos1 = control.next_command(pos1, raw1, target_n, DT)
-    speed2, pos2 = control.next_command(pos2, raw2, target_n, DT)
+    speed2, pos2 = control.next_command(pos2, raw2, target_n, DT,
+                                        max_wind=control.THUMB_MAX_WIND)
 
     duty1 = set_speed(servo1, speed1)
     duty2 = set_speed(servo2, speed2)
 
     if ip and tick % POLL_EVERY == POLL_EVERY // 2:
         finger1, motor1 = telemetry(pos1, speed1, "index", "tendon A")
-        finger2, motor2 = telemetry(pos2, speed2, "thumb", "tendon B")
+        finger2, motor2 = telemetry(pos2, speed2, "thumb", "tendon B",
+                                    max_wind=control.THUMB_MAX_WIND)
         post_telemetry([finger1, finger2], [motor1, motor2])
 
     print("target:%.1fN  F1:%d S1:%d P1:%.0f D1:%d  |  F2:%d S2:%d P2:%.0f D2:%d"
