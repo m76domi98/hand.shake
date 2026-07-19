@@ -133,10 +133,11 @@ def telemetry(pos, speed, name_f, name_m):
             {"name": name_m, "pwm": pwm, "current_ma": current_ma})
 
 
-ip = wifi_connect()
-print("wifi:", ip if ip else "OFFLINE - dashboard disabled")
+ip = wifi_connect(timeout=10)
+print("wifi:", ip if ip else "OFFLINE - will keep retrying in background")
 
 DT = 0.1
+RETRY_EVERY = 300   # ticks (~30s) between wifi retries while offline
 pos1 = 0.0
 pos2 = 0.0
 tick = 0
@@ -150,6 +151,12 @@ while True:
 
     duty1 = set_speed(servo1, speed1)
     duty2 = set_speed(servo2, speed2)
+
+    # if wifi never came up, retry every ~30s; the grip loop pauses briefly
+    # during the attempt but keeps working offline otherwise
+    if not ip and tick % RETRY_EVERY == RETRY_EVERY - 1:
+        ip = wifi_connect(timeout=8)
+        print("wifi retry:", ip if ip else "still offline")
 
     # push to the HUD ~once a second so at most one blocking net call per 10 ticks
     if ip and tick % 10 == 0:
