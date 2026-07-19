@@ -40,7 +40,7 @@ DUTY_MIN = 4200   # widened from originally-tested 4400 -- watch servo closely
 DUTY_MAX = 5600   # widened from originally-tested 5400 -- watch servo closely
 
 THRESHOLD = 1000
-MAX_WIND = 900    # total pull distance -- raise for a longer/firmer pull
+MAX_WIND = 1300   # total pull distance -- raise for a longer/firmer pull
 SPEED = 100       # constant reel speed, 0-100 scale
 
 # dashboard force bar is scaled to newtons; map a full wind to this
