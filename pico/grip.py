@@ -11,6 +11,7 @@ Upload both grip.py and control.py to the Pico; grip.py is the main loop.
 Fill in the WiFi + Pi settings below before running.
 """
 
+import json
 import socket
 import time
 
@@ -26,6 +27,10 @@ WIFI_PASS = "everywhere"
 # no mDNS resolver. must match GRIP_HTTP_PORT on the Pi (default 8091).
 PI_HOST = "172.20.10.14"
 PI_PORT = 8091
+# the telemetry dashboard (dashboard/server.py). usually the same Pi; set to
+# whichever host runs the HUD. leave DASH_HOST = None to skip telemetry.
+DASH_HOST = "172.20.10.14"
+DASH_PORT = 8090
 # ------------------------------------------------------------------------
 
 GRIP_PATH = "/grip"
@@ -112,6 +117,44 @@ def poll_force():
             s.close()
 
 
+def post_telemetry(fingers, motors):
+    """Push live glove state to the dashboard's /telemetry so the HUD shows the
+    real feed instead of the sim. Best-effort: a down dashboard is ignored, the
+    grip loop must never stall on it."""
+    if not DASH_HOST:
+        return
+    s = None
+    try:
+        body = json.dumps({"fingers": fingers, "motors": motors}).encode()
+        addr = socket.getaddrinfo(DASH_HOST, DASH_PORT)[0][-1]
+        s = socket.socket()
+        s.settimeout(NET_TIMEOUT)
+        s.connect(addr)
+        req = ("POST /telemetry HTTP/1.0\r\nHost: %s\r\n"
+               "Content-Type: application/json\r\nContent-Length: %d\r\n"
+               "Connection: close\r\n\r\n" % (DASH_HOST, len(body)))
+        s.send(req.encode() + body)
+        while s.recv(128):  # drain the reply so the server doesn't log a reset
+            pass
+    except OSError:
+        pass
+    finally:
+        if s is not None:
+            s.close()
+
+
+def telemetry(pos, speed, name_f, name_m):
+    """Map one channel's control state to the dashboard's schema. We have no
+    fingertip force or current sensor, so force_n is the delivered assist
+    (wind position scaled to newtons) and current_ma is estimated from the
+    commanded servo effort."""
+    force_n = round(pos / control.MAX_WIND * control.MAX_FORCE_N, 2)
+    pwm = int(abs(speed) / control.MAX_SPEED * 255)
+    current_ma = int(120 + abs(speed) * 2)  # estimate: no current sensor on the rig
+    return ({"name": name_f, "force_n": force_n},
+            {"name": name_m, "pwm": pwm, "current_ma": current_ma})
+
+
 ip = wifi_connect()
 print("wifi:", ip if ip else "FAILED - running on default target")
 
@@ -143,6 +186,13 @@ while True:
 
     duty1 = set_speed(servo1, speed1)
     duty2 = set_speed(servo2, speed2)
+
+    # push telemetry to the HUD, phase-shifted half a poll cycle off the target
+    # poll so at most one blocking network call lands on any given tick
+    if ip and tick % POLL_EVERY == POLL_EVERY // 2:
+        finger1, motor1 = telemetry(pos1, speed1, "index", "tendon A")
+        finger2, motor2 = telemetry(pos2, speed2, "thumb", "tendon B")
+        post_telemetry([finger1, finger2], [motor1, motor2])
 
     print("target:%.1fN  F1:%d S1:%d P1:%.0f D1:%d  |  F2:%d S2:%d P2:%.0f D2:%d"
           % (target_n, raw1, speed1, pos1, duty1, raw2, speed2, pos2, duty2))
